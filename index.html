@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>NFL Playoffs Pick'em</title>
+  <style>
+    body { font-family: -apple-system, system-ui, Segoe UI, Roboto, Arial; margin: 0; background:#0b0f19; color:#e8eefc; }
+    header { padding: 18px 16px; background:#111a2e; position: sticky; top:0; border-bottom: 1px solid #223157; }
+    h1 { margin:0; font-size: 18px; }
+    main { padding: 16px; max-width: 820px; margin: 0 auto; }
+    .card { background:#111a2e; border:1px solid #223157; border-radius: 12px; padding: 14px; margin: 12px 0; }
+    label { display:block; font-size: 13px; opacity: .9; margin: 10px 0 6px; }
+    input, select, button { width:100%; padding: 12px; border-radius: 10px; border: 1px solid #223157; background:#0b0f19; color:#e8eefc; }
+    .row { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .game { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: center; }
+    .meta { font-size: 12px; opacity: .75; margin-top: 6px; }
+    .pill { display:inline-block; padding: 3px 8px; border:1px solid #223157; border-radius: 999px; font-size: 12px; opacity:.9; }
+    .btn { background:#2c6cff; border-color:#2c6cff; font-weight: 700; }
+    .btn.secondary { background:#1a2440; border-color:#223157; font-weight: 600; }
+    .ok { color:#7CFF9B; }
+    .err { color:#FF7C7C; }
+    footer { padding: 16px; opacity:.7; text-align:center; font-size:12px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1 id="poolTitle">NFL Playoffs Pick'em</h1>
+  <div class="meta"><span class="pill" id="deadlinePill">Cierre: —</span></div>
+</header>
+
+<main>
+  <div class="card">
+    <label>Tu nombre (para la tabla)</label>
+    <input id="playerName" placeholder="Ej: Hugo" />
+
+    <div class="row">
+      <div>
+        <label>Correo (opcional)</label>
+        <input id="playerEmail" placeholder="tucorreo@..." />
+      </div>
+      <div>
+        <label>Ronda</label>
+        <select id="roundSelect"></select>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>Desempate: puntos del Super Bowl (total combinado)</label>
+        <input id="tiebreak" type="number" min="0" placeholder="Ej: 51" />
+      </div>
+      <div>
+        <label>&nbsp;</label>
+        <button class="btn secondary" id="saveLocal">Guardar local</button>
+      </div>
+    </div>
+
+    <div class="meta">
+      Tip: “Guardar local” guarda en tu celular. “Enviar” manda tus picks al comisionado (Google Sheet).
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 10px; font-size:16px;">Picks</h2>
+    <div id="games"></div>
+  </div>
+
+  <div class="card">
+    <button class="btn" id="submitBtn">Enviar mis picks</button>
+    <div id="status" class="meta"></div>
+  </div>
+
+  <div class="card">
+    <button class="btn secondary" id="exportBtn">Exportar (JSON) para mandarlo por WhatsApp</button>
+    <div class="meta" id="exportOut"></div>
+  </div>
+</main>
+
+<footer>
+  Hecho para quiniela de playoffs. No apuestas. Solo honor, vergüenza y gloria.
+</footer>
+
+<script>
+  // ====== CONFIG ======
+  // Pega aquí el URL del Apps Script Web App (lo defines en el paso 3)
+  const SUBMIT_ENDPOINT = "PASTE_YOUR_APPS_SCRIPT_URL_HERE";
+
+  // Pool config se carga desde ?cfg=... (link que tú compartes), o usa default demo.
+  const defaultConfig = {
+    title: "NFL Playoffs 2026 — Quiniela",
+    deadlineISO: "2026-01-10T18:00:00-06:00",
+    rounds: [
+      { id:"WC", name:"Wild Card", points: 1 },
+      { id:"DIV", name:"Divisional", points: 2 },
+      { id:"CONF", name:"Conference", points: 3 },
+      { id:"SB", name:"Super Bowl", points: 5 }
+    ],
+    gamesByRound: {
+      "WC": [
+        { id:"WC1", away:"Away Team 1", home:"Home Team 1", kickoffISO:"2026-01-10T15:30:00-06:00" },
+        { id:"WC2", away:"Away Team 2", home:"Home Team 2", kickoffISO:"2026-01-10T19:00:00-06:00" }
+      ],
+      "DIV": [],
+      "CONF": [],
+      "SB": [
+        { id:"SB1", away:"AFC", home:"NFC", kickoffISO:"2026-02-08T17:30:00-06:00" }
+      ]
+    }
+  };
+
+  function b64ToJson(b64){
+    const txt = decodeURIComponent(escape(atob(b64)));
+    return JSON.parse(txt);
+  }
+  function jsonToB64(obj){
+    const txt = unescape(encodeURIComponent(JSON.stringify(obj)));
+    return btoa(txt);
+  }
+  function getConfig(){
+    const url = new URL(location.href);
+    const cfg = url.searchParams.get("cfg");
+    if (!cfg) return defaultConfig;
+    try { return b64ToJson(cfg); } catch { return defaultConfig; }
+  }
+
+  const CFG = getConfig();
+
+  // ====== UI ======
+  const poolTitle = document.getElementById("poolTitle");
+  const roundSelect = document.getElementById("roundSelect");
+  const gamesDiv = document.getElementById("games");
+  const deadlinePill = document.getElementById("deadlinePill");
+  const status = document.getElementById("status");
+  const exportOut = document.getElementById("exportOut");
+
+  poolTitle.textContent = CFG.title || "Pick'em";
+  deadlinePill.textContent = "Cierre: " + new Date(CFG.deadlineISO).toLocaleString();
+
+  CFG.rounds.forEach(r=>{
+    const opt = document.createElement("option");
+    opt.value = r.id;
+    opt.textContent = `${r.name} (${r.points} pt/juego)`;
+    roundSelect.appendChild(opt);
+  });
+
+  function storageKey(roundId){ return `pickem_${(CFG.title||"pool").replace(/\s+/g,'_')}_${roundId}`; }
+
+  function renderGames(){
+    gamesDiv.innerHTML = "";
+    const r = roundSelect.value;
+    const games = (CFG.gamesByRound && CFG.gamesByRound[r]) ? CFG.gamesByRound[r] : [];
+    if (!games.length){
+      gamesDiv.innerHTML = `<div class="meta">No hay juegos cargados para esta ronda todavía.</div>`;
+      return;
+    }
+    games.forEach(g=>{
+      const wrap = document.createElement("div");
+      wrap.className = "card";
+      wrap.innerHTML = `
+        <div class="meta"><span class="pill">${r}</span> Kickoff: ${new Date(g.kickoffISO).toLocaleString()}</div>
+        <div class="game" style="margin-top:10px;">
+          <div>
+            <div style="font-weight:700;">${g.away}</div>
+            <div class="meta">Visita</div>
+          </div>
+          <div>
+            <div style="font-weight:700;">${g.home}</div>
+            <div class="meta">Local</div>
+          </div>
+        </div>
+        <label style="margin-top:10px;">Tu pick</label>
+        <select data-game-id="${g.id}">
+          <option value="">— Selecciona —</option>
+          <option value="${g.away}">${g.away}</option>
+          <option value="${g.home}">${g.home}</option>
+        </select>
+      `;
+      gamesDiv.appendChild(wrap);
+    });
+
+    // Cargar picks guardados
+    const saved = loadLocal();
+    if (saved && saved.picks){
+      document.getElementById("tiebreak").value = saved.tiebreak ?? "";
+      gamesDiv.querySelectorAll("select[data-game-id]").forEach(sel=>{
+        const gid = sel.getAttribute("data-game-id");
+        if (saved.picks[gid]) sel.value = saved.picks[gid];
+      });
+    }
+  }
+
+  function collectPayload(){
+    const roundId = roundSelect.value;
+    const name = document.getElementById("playerName").value.trim();
+    const email = document.getElementById("playerEmail").value.trim();
+    const tiebreak = document.getElementById("tiebreak").value ? Number(document.getElementById("tiebreak").value) : null;
+
+    const picks = {};
+    gamesDiv.querySelectorAll("select[data-game-id]").forEach(sel=>{
+      const gid = sel.getAttribute("data-game-id");
+      const val = sel.value;
+      if (val) picks[gid] = val;
+    });
+
+    return {
+      pool: CFG.title,
+      roundId,
+      playerName: name,
+      playerEmail: email || null,
+      tiebreak,
+      picks,
+      submittedAtISO: new Date().toISOString()
+    };
+  }
+
+  function validate(payload){
+    if (!payload.playerName) return "Pon tu nombre.";
+    const games = (CFG.gamesByRound && CFG.gamesByRound[payload.roundId]) ? CFG.gamesByRound[payload.roundId] : [];
+    const required = games.map(g=>g.id);
+    const missing = required.filter(id => !payload.picks[id]);
+    if (missing.length) return "Te faltan picks en uno o más juegos.";
+    return null;
+  }
+
+  function saveLocal(){
+    const payload = collectPayload();
+    const err = validate(payload);
+    if (err) { status.innerHTML = `<span class="err">${err}</span>`; return; }
+    localStorage.setItem(storageKey(payload.roundId), JSON.stringify(payload));
+    status.innerHTML = `<span class="ok">Guardado local ✅</span>`;
+  }
+
+  function loadLocal(){
+    const roundId = roundSelect.value;
+    const raw = localStorage.getItem(storageKey(roundId));
+    if (!raw) return null;
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+
+  async function submit(){
+    if (SUBMIT_ENDPOINT.includes("PASTE_YOUR")) {
+      status.innerHTML = `<span class="err">Falta configurar SUBMIT_ENDPOINT (Apps Script URL).</span>`;
+      return;
+    }
+    const payload = collectPayload();
+    const err = validate(payload);
+    if (err) { status.innerHTML = `<span class="err">${err}</span>`; return; }
+
+    // Bloqueo por deadline (simple)
+    const now = Date.now();
+    const deadline = new Date(CFG.deadlineISO).getTime();
+    if (now > deadline){
+      status.innerHTML = `<span class="err">Cerrado: ya pasó el deadline.</span>`;
+      return;
+    }
+
+    status.textContent = "Enviando...";
+    try{
+      const res = await fetch(SUBMIT_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type":"application/json" },
+        body: JSON.stringify(payload)
+      });
+      const out = await res.json().catch(()=> ({}));
+      if (!res.ok || out.ok !== true) throw new Error(out.error || "Error al enviar");
+      status.innerHTML = `<span class="ok">Enviado ✅ (registrado en la tabla)</span>`;
+    }catch(e){
+      status.innerHTML = `<span class="err">No se pudo enviar: ${e.message}</span>`;
+    }
+  }
+
+  function exportJSON(){
+    const payload = collectPayload();
+    const err = validate(payload);
+    if (err) { exportOut.innerHTML = `<span class="err">${err}</span>`; return; }
+    const txt = JSON.stringify(payload, null, 2);
+    exportOut.innerHTML = `<textarea style="width:100%;height:160px;padding:12px;border-radius:10px;border:1px solid #223157;background:#0b0f19;color:#e8eefc;">${txt}</textarea>`;
+  }
+
+  roundSelect.addEventListener("change", renderGames);
+  document.getElementById("saveLocal").addEventListener("click", saveLocal);
+  document.getElementById("submitBtn").addEventListener("click", submit);
+  document.getElementById("exportBtn").addEventListener("click", exportJSON);
+
+  renderGames();
+</script>
+</body>
+</html>

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Admin — Pick'em Config</title>
+  <style>
+    body { font-family: -apple-system, system-ui; background:#0b0f19; color:#e8eefc; padding: 16px; }
+    textarea, input, button { width:100%; padding:12px; border-radius:10px; border:1px solid #223157; background:#111a2e; color:#e8eefc; }
+    .card{ border:1px solid #223157; border-radius:12px; padding:14px; margin:12px 0; background:#111a2e;}
+    .btn{ background:#2c6cff; border-color:#2c6cff; font-weight:700;}
+    .meta{ opacity:.75; font-size:12px;}
+  </style>
+</head>
+<body>
+  <h1 style="margin:0 0 10px;">Admin — Generador de link</h1>
+  <div class="meta">Pega tu config JSON y genera un link con ?cfg=...</div>
+
+  <div class="card">
+    <label class="meta">URL base donde vas a hostear index.html (ej. GitHub Pages)</label>
+    <input id="baseUrl" placeholder="https://TUUSUARIO.github.io/pickem/" />
+  </div>
+
+  <div class="card">
+    <label class="meta">Config JSON</label>
+    <textarea id="cfg" rows="18"></textarea>
+    <button class="btn" id="gen">Generar link</button>
+  </div>
+
+  <div class="card">
+    <label class="meta">Link para compartir</label>
+    <textarea id="out" rows="4" readonly></textarea>
+  </div>
+
+<script>
+  const sample = {
+    title: "NFL Playoffs 2026 — Quiniela",
+    deadlineISO: "2026-01-10T18:00:00-06:00",
+    rounds: [
+      { id:"WC", name:"Wild Card", points: 1 },
+      { id:"DIV", name:"Divisional", points: 2 },
+      { id:"CONF", name:"Conference", points: 3 },
+      { id:"SB", name:"Super Bowl", points: 5 }
+    ],
+    gamesByRound: {
+      "WC": [
+        { id:"WC1", away:"Away Team 1", home:"Home Team 1", kickoffISO:"2026-01-10T15:30:00-06:00" }
+      ],
+      "DIV": [],
+      "CONF": [],
+      "SB": [
+        { id:"SB1", away:"AFC", home:"NFC", kickoffISO:"2026-02-08T17:30:00-06:00" }
+      ]
+    }
+  };
+  document.getElementById("cfg").value = JSON.stringify(sample, null, 2);
+
+  function jsonToB64(obj){
+    const txt = unescape(encodeURIComponent(JSON.stringify(obj)));
+    return btoa(txt);
+  }
+
+  document.getElementById("gen").addEventListener("click", ()=>{
+    const base = document.getElementById("baseUrl").value.trim();
+    if (!base) { alert("Pon la URL base donde está index.html"); return; }
+    let obj;
+    try { obj = JSON.parse(document.getElementById("cfg").value); }
+    catch { alert("JSON inválido"); return; }
+    const cfg = jsonToB64(obj);
+    const url = base.replace(/\/?$/, "/") + "index.html?cfg=" + encodeURIComponent(cfg);
+    document.getElementById("out").value = url;
+  });
+</script>
+</body>
+</html>
